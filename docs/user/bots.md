@@ -2490,13 +2490,25 @@ pip3 install pyasn
 
 (required, string) Path to the downloaded database.
 
+**`auto_update`**
+
+(optional, boolean) Download the database automatically on startup if the file does not exist. Defaults to `true`. Set to `false` to disable automatic downloads; the bot then refuses to start if the database is missing.
+
+**`autoupdate_cached_database`**
+
+(optional, boolean) Include this bot when running `--update-database`. Defaults to `true`.
+
 **Database**
 
-Use this command to create/update the database and reload the bot:
+If the database file does not exist and `auto_update` is enabled, the bot downloads it automatically on startup.
+
+Use this command to create or update the database and reload the affected bots:
 
 ```bash
 intelmq.bots.experts.asn_lookup.expert --update-database
 ```
+
+The command also creates the database if it does not exist yet. To keep an existing database up to date, run it regularly, for example via cron.
 
 The database is fetched from [routeviews.org](http://www.routeviews.org/routeviews/) and licensed under the Creative
 Commons Attribution 4.0 International license (see

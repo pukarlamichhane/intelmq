@@ -30,6 +30,7 @@ Please refer to the [NEWS](NEWS.md) for a list of changes which have an affect o
 - `intelmq.bots.parsers.generic_csv.parser_csv`: Handle empty string parameter `columns_required` as unset (PR#2680 by Sebastian Wagner, fixes #2679).
 
 #### Experts
+- `intelmq.bots.experts.asn_lookup.expert`: Download the database on startup if it is missing; add parameter `auto_update` to opt out. `--update-database` now also creates a missing database.
 
 #### Outputs
 - `intelmq.bots.outputs.smtp_batch.output`:

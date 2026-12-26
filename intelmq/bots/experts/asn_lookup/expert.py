@@ -26,22 +26,32 @@ except ImportError:
 
 
 class ASNLookupExpertBot(ExpertBot):
-    """Add ASN and netmask information from a local BGP dump"""
+    """Add ASN and netmask information from a local BGP dump
+
+    Parameters:
+        auto_update (boolean): Download the database on startup if it does not exist
+    """
     database: str = f'{VAR_STATE_PATH}asn_lookup/ipasn.dat'  # TODO: should be pathlib.Path
+    auto_update: bool = True  # Download the database on startup if it's missing
     autoupdate_cached_database: bool = True  # Activate/deactivate update-database functionality
 
     def init(self):
         if pyasn is None:
             raise MissingDependencyError("pyasn")
 
+        database_path = Path(self.database)
+        if not database_path.is_file():
+            if database_path.exists() or not self.auto_update:
+                raise ValueError('Database file does not exist or is not a file.')
+            self.logger.info("Database file %r does not exist, downloading the latest database.", self.database)
+            prefixes = self._download_database()
+            self._write_database((self.database,), prefixes)
+
         try:
             self._database = pyasn.pyasn(self.database)
         except OSError:
             raise ValueError(f"pyasn data file does not exist or could not be accessed in {self.database!r}. ",
                              "Please see https://docs.intelmq.org/latest/user/bots/#asn-lookup")
-            self.stop()
-        if not Path(self.database).is_file():
-            raise ValueError('Database file does not exist or is not a file.')
 
     def process(self):
         event = self.receive_message()
@@ -70,7 +80,7 @@ class ASNLookupExpertBot(ExpertBot):
     def check(parameters):
         database_path = Path(parameters.get('database', ''))
         if not database_path.exists():
-            return [["warning", f"File given as parameter 'database' ({database_path!s}) does not exist. You may need to trigger first downloading manually. See: https://docs.intelmq.org/latest/user/bots/#asn-lookup."]]
+            return [["warning", f"File given as parameter 'database' ({database_path!s}) does not exist. It will be downloaded on startup if 'auto_update' is enabled, otherwise trigger the download with --update-database. See: https://docs.intelmq.org/latest/user/bots/#asn-lookup."]]
         elif not database_path.is_file():
             return [["error", f"Parameter 'database' ({database_path!s}) exists, but is not a file."]]
         try:
@@ -123,11 +133,28 @@ class ASNLookupExpertBot(ExpertBot):
             raise MissingDependencyError("pyasn")
 
         for database_path in set(bots.values()):
-            if not Path(database_path).is_file():
+            path = Path(database_path)
+            if path.exists() and not path.is_file():
                 raise ValueError('Database file does not exist or is not a file.')
-            elif not os.access(database_path, os.W_OK):
+            elif path.exists() and not os.access(database_path, os.W_OK):
                 raise ValueError('Database file is not writeable.')
 
+        try:
+            prefixes = cls._download_database(verbose=verbose)
+        except RuntimeError as exc:
+            sys.exit(str(exc))
+
+        cls._write_database(set(bots.values()), prefixes)
+
+        if verbose:
+            print("Database updated. Reloading affected bots.")
+
+        ctl = IntelMQController()
+        for bot in bots.keys():
+            ctl.bot_reload(bot)
+
+    @classmethod
+    def _download_database(cls, verbose=False):
         try:
             if verbose:
                 print("Searching for the latest database update...")
@@ -139,7 +166,7 @@ class ASNLookupExpertBot(ExpertBot):
             months.sort(reverse=True)
 
             if not months:
-                sys.exit("Database update failed. Couldn't find the latest database update.")
+                raise RuntimeError("Database update failed. Couldn't find the latest database update.")
 
             # routeviews website creates next month's directory on 28th of the current month
             # therefore on 28th, 29th, 30th, 31st it's necessary to find the second highest month directory
@@ -155,7 +182,7 @@ class ASNLookupExpertBot(ExpertBot):
                     break
 
             if not days:
-                sys.exit("Database update failed. Couldn't find the latest database update.")
+                raise RuntimeError("Database update failed. Couldn't find the latest database update.")
 
             if verbose:
                 print("Downloading the latest database update...")
@@ -163,28 +190,25 @@ class ASNLookupExpertBot(ExpertBot):
             response = session.get(url)
 
             if response.status_code != 200:
-                sys.exit("Database update failed. Server responded: {}.\n"
-                         "URL: {}".format(response.status_code, response.url))
+                raise RuntimeError("Database update failed. Server responded: {}.\n"
+                                   "URL: {}".format(response.status_code, response.url))
 
         except requests.exceptions.RequestException as e:
-            sys.exit(f"Database update failed. Connection Error: {e}")
+            raise RuntimeError(f"Database update failed. Connection Error: {e}")
 
         with bz2.open(io.BytesIO(response.content)) as archive:
             if verbose:
                 print("Parsing the latest database update...")
             prefixes = pyasn.mrtx.parse_mrt_file(archive, print_progress=False, skip_record_on_error=True)
 
-        for database_path in set(bots.values()):
+        return prefixes
+
+    @staticmethod
+    def _write_database(database_paths, prefixes):
+        for database_path in database_paths:
             database_dir = Path(database_path).parent
             database_dir.mkdir(parents=True, exist_ok=True)
             pyasn.mrtx.dump_prefixes_to_file(prefixes, database_path)
-
-        if verbose:
-            print("Database updated. Reloading affected bots.")
-
-        ctl = IntelMQController()
-        for bot in bots.keys():
-            ctl.bot_reload(bot)
 
 
 BOT = ASNLookupExpertBot
